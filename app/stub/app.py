@@ -15,6 +15,7 @@
   GET    /__control/storage                     查看每个对象的实际存储版本等
   POST   /__control/seed-v1beta1                以 v1beta1 编码直接写入对象
   PUT    /__control/hooks                       注入故障/并发钩子
+  POST   /__control/reconcile                   模拟控制器调和（可延迟），把 status 推进到当前 generation
 """
 from __future__ import annotations
 
@@ -106,3 +107,13 @@ async def seed_v1beta1(request: Request) -> dict:
 @app.put("/__control/hooks")
 async def set_hooks(request: Request) -> dict:
     return await store.set_hooks(await request.json())
+
+
+@app.post("/__control/reconcile")
+async def reconcile(request: Request) -> dict:
+    body = await request.json()
+    return await store.reconcile(
+        names=body.get("names"),
+        phase=body.get("phase", "Ready"),
+        delay_seconds=float(body.get("delaySeconds", 0) or 0),
+    )

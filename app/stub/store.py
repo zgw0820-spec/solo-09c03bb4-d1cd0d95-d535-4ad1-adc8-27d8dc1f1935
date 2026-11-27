@@ -176,11 +176,15 @@ class StubStore:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._global_rv = 200
+        self._pending_reconciles: set[asyncio.Task] = set()
         self.reset()
 
     # ------------------------------------------------------------------ setup
     def reset(self) -> None:
         """恢复初始种子数据（同步，仅在无并发请求的控制接口场景使用）。"""
+        for task in self._pending_reconciles:
+            task.cancel()
+        self._pending_reconciles.clear()
         self._objects = _seed_policies()
         self._crd = _crd_object([V1BETA1, V1])
         self._global_rv = 200
@@ -337,10 +341,13 @@ class StubStore:
 
             # status 子资源语义：普通写回不允许改 status，保留库里的 status
             new_spec = internal["spec"]
+            # 与真实 apiserver 一致：spec 有变化时服务端自增 generation，
+            # 客户端提交的 metadata.generation 一律忽略
+            if new_spec != current["spec"]:
+                current["metadata"]["generation"] = int(
+                    current["metadata"].get("generation", 0)
+                ) + 1
             current["spec"] = new_spec
-            current["metadata"]["generation"] = internal["metadata"].get(
-                "generation", current["metadata"]["generation"]
-            )
             self._bump_rv_locked()
             current["metadata"]["resourceVersion"] = str(self._global_rv)
             # 关键：通过 v1 路径写回 => 按 v1 重新编码落盘
@@ -373,6 +380,59 @@ class StubStore:
             return {"kind": "Status", "apiVersion": "v1", "status": "Success", "code": 200}
 
     # ----------------------------------------------------------- 控制/观测面
+    async def reconcile(
+        self,
+        names: list[str] | None,
+        phase: str = "Ready",
+        delay_seconds: float = 0.0,
+    ) -> dict:
+        """控制接口：模拟控制器调和——把 status 推进到当前 generation。
+
+        delaySeconds > 0 时后台延迟执行（模拟控制器异步调和），否则立即执行。
+        """
+        if delay_seconds > 0:
+            task = asyncio.create_task(
+                self._reconcile_after(names, phase, delay_seconds)
+            )
+            self._pending_reconciles.add(task)
+            task.add_done_callback(self._pending_reconciles.discard)
+            return {
+                "scheduled": True,
+                "delaySeconds": delay_seconds,
+                "names": names if names is not None else "all",
+                "phase": phase,
+            }
+        touched = await self._apply_reconcile(names, phase)
+        return {"scheduled": False, "reconciled": touched}
+
+    async def _reconcile_after(
+        self, names: list[str] | None, phase: str, delay_seconds: float
+    ) -> None:
+        await asyncio.sleep(delay_seconds)
+        await self._apply_reconcile(names, phase)
+
+    async def _apply_reconcile(self, names: list[str] | None, phase: str) -> list[dict]:
+        async with self._lock:
+            targets = list(names) if names is not None else sorted(self._objects)
+            touched = []
+            for name in targets:
+                entry = self._objects.get(name)
+                if entry is None:
+                    continue
+                obj = entry["object"]
+                obj["status"]["phase"] = phase
+                obj["status"]["observedGeneration"] = obj["metadata"]["generation"]
+                obj["status"]["lastApplied"] = _now()
+                self._bump_rv_locked()
+                obj["metadata"]["resourceVersion"] = str(self._global_rv)
+                touched.append({
+                    "name": name,
+                    "uid": obj["metadata"]["uid"],
+                    "generation": obj["metadata"]["generation"],
+                    "phase": phase,
+                })
+            return touched
+
     async def storage_view(self) -> dict:
         async with self._lock:
             items = []
@@ -381,6 +441,7 @@ class StubStore:
                 items.append(
                     {
                         "name": name,
+                        "uid": entry["object"]["metadata"]["uid"],
                         "storageVersion": entry["storage_version"],
                         "resourceVersion": entry["object"]["metadata"]["resourceVersion"],
                         "generation": entry["object"]["metadata"]["generation"],

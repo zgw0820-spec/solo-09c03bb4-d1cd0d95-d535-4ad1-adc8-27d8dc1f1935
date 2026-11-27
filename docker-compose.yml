@@ -23,6 +23,9 @@ services:
       PAGE_LIMIT: "2"
       MAX_CONFLICT_RETRIES: "5"
       MAX_SERVER_RETRIES: "3"
+      # 就绪等待：单 flight 轮询间隔（秒）与单批等待时长上限（秒）
+      WAIT_POLL_INTERVAL_SECONDS: "0.5"
+      WAIT_MAX_TIMEOUT_SECONDS: "300"
     ports:
       - "18000:8000"
     depends_on:

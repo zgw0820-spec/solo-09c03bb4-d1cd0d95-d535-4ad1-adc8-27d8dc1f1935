@@ -11,6 +11,10 @@ MAX_SERVER_RETRIES = int(os.environ.get("MAX_SERVER_RETRIES", "3"))
 RETRY_BACKOFF_SECONDS = float(os.environ.get("RETRY_BACKOFF_SECONDS", "0.2"))
 HTTP_TIMEOUT_SECONDS = float(os.environ.get("HTTP_TIMEOUT_SECONDS", "10"))
 
+# 就绪等待（/wait/ready）：单 flight 轮询间隔与单批等待时长上限
+WAIT_POLL_INTERVAL_SECONDS = float(os.environ.get("WAIT_POLL_INTERVAL_SECONDS", "1.0"))
+WAIT_MAX_TIMEOUT_SECONDS = float(os.environ.get("WAIT_MAX_TIMEOUT_SECONDS", "300"))
+
 CRD_GROUP = "ops.example.com"
 CRD_PLURAL = "nodemaintenancepolicies"
 CRD_NAME = "nodemaintenancepolicies.ops.example.com"
